@@ -54,7 +54,7 @@ Given a degraded RGB full-scene natural image $I_{\text{LQ}} \in \mathbb{R}^{512
 \textsc{TeReDiff}~\citep{min2025tair} comprises (i) a frozen \textsc{SwinIR} degradation cleaner, (ii) a \textsc{Stable Diffusion 2.1} + \textsc{ControlNet} restoration module, and (iii) an integrated \textsc{TESTR} text spotter reading multi-scale U-Net decoder features, trained across three stages (restoration warmup, spotting warmup, and joint fine-tuning). At inference, spotted words at step $t$ are formatted into a caption prompt and encoded via OpenCLIP to guide step $t-1$.
 
 \subsection{Proposed Method: \textsc{CAAS-TeReDiff}}
-Inspecting the official \textsc{TeReDiff} sampler reveals three inference bottlenecks: (a) running \textsc{TESTR} and OpenCLIP at all 50 steps even when predictions are empty or unchanged; (b) accepting early-step predictions using only detection confidence ($s_{\text{det}} \ge 0.5$) while ignoring \textsc{TESTR}'s character softmax distributions; and (c) encoding only printable ASCII (`ord` 32--126), which excludes Vietnamese diacritics. Figure~\ref{fig:caas_arch} illustrates our training-free drop-in sampler with four components:
+Inspecting the official \textsc{TeReDiff} sampler reveals three inference bottlenecks: (a) running \textsc{TESTR} and OpenCLIP at all 50 steps even when predictions are empty or unchanged; (b) accepting early-step predictions using only detection confidence ($s_{\text{det}} \ge 0.5$) while ignoring \textsc{TESTR}'s character softmax distributions; and (c) encoding only printable ASCII (\texttt{ord} 32--126), which excludes Vietnamese diacritics. Figure~\ref{fig:caas_arch} illustrates our training-free drop-in sampler with four components:
 
 \begin{figure*}[t]
   \centering
@@ -64,9 +64,9 @@ Inspecting the official \textsc{TeReDiff} sampler reveals three inference bottle
 \end{figure*}
 \begin{enumerate}
   \item \textbf{Warmup Skipping \& Adaptive Interval ($K$):} Keep the null prompt during the first $W$ high-noise steps ($t > t_{\text{start}}$) where U-Net features are noisy, then invoke \textsc{TESTR} only every $K$ steps.
-  \item \textbf{Joint Detection--Character Confidence Gate:} For each detected word $j$ with detection score $s_{\text{det}}^{(j)}$ and decoded length $L_j$, we compute the geometric-mean character probability from \textsc{TESTR}'s `rec_scores`:
+  \item \textbf{Joint Detection--Character Confidence Gate:} For each detected word $j$ with detection score $s_{\text{det}}^{(j)}$ and decoded length $L_j$, we compute the geometric-mean character probability from \textsc{TESTR}'s \texttt{rec\_scores}:
   \begin{equation}
-    s_{\text{char}}^{(j)} = \exp\!\left(\frac{1}{L_j}\sum_{c=1}^{L_j}\log p_{\text{char}}^{(j,c)}\right), \quad
+    s_{\text{char}}^{(j)} = \exp\!\Bigl(\tfrac{1}{L_j}\textstyle\sum_{c=1}^{L_j}\log p_{\text{char}}^{(j,c)}\Bigr),\;
     s_{\text{joint}}^{(j)} = s_{\text{det}}^{(j)} s_{\text{char}}^{(j)}.
   \end{equation}
   Words are retained only if $L_j \ge 2$, $s_{\text{det}}^{(j)} \ge \tau_{\text{det}}$, $s_{\text{char}}^{(j)} \ge \tau_{\text{char}}$, and $s_{\text{joint}}^{(j)} \ge \tau_{\text{joint}}$, with optional two-step temporal confirmation for medium-confidence predictions.
