@@ -165,22 +165,25 @@ def load_tair_models(
     device: torch.device,
 ) -> Dict[str, Any]:
     """Load SwinIR, ControlLDM (DiffBIR v2.1 or TeReDiff Stage 3), Diffusion, and TESTR."""
+    method_type = method_cfg["type"]
+    bundle: Dict[str, Any] = {}
+    if method_type == "raw_lq":
+        return bundle
+
+    # PyTorch 2.6+/2.11 removed leaked typing aliases like `torch.Tuple`, which upstream
+    # `external/TAIR/terediff/sampler/edm_sampler.py:145` still references in a type hint.
+    if not hasattr(torch, "Tuple"):
+        torch.Tuple = Tuple
+
     tair_repo = Path(paths_cfg["tair_repo"]).resolve()
     for p in (tair_repo, tair_repo / "detectron2", tair_repo / "testr"):
         if str(p) not in sys.path:
             sys.path.insert(0, str(p))
 
     from terediff.model import ControlLDM, Diffusion, SwinIR
-    from terediff.sampler.spaced_sampler import SpacedSampler
     from terediff.utils.common import instantiate_from_config
 
     val_cfg = OmegaConf.load(paths_cfg["val_config"])
-    method_type = method_cfg["type"]
-
-    bundle: Dict[str, Any] = {}
-
-    if method_type == "raw_lq":
-        return bundle
 
     # 1. Load SwinIR cleaner (used by swinir, diffbir, and terediff)
     swinir: SwinIR = instantiate_from_config(val_cfg.model.swinir)
@@ -197,6 +200,8 @@ def load_tair_models(
 
     if method_type == "swinir":
         return bundle
+
+    from terediff.sampler.spaced_sampler import SpacedSampler
 
     # 2. Load ControlLDM + SD 2.1 + DiffBIR v2.1 ControlNet
     cldm: ControlLDM = instantiate_from_config(val_cfg.model.cldm)
