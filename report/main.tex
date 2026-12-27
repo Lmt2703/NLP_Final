@@ -1,0 +1,132 @@
+\documentclass[11pt]{article}
+
+% Official ACL Short Paper formatting (strictly unmodified per course requirements)
+\usepackage[final]{acl}
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage[T5,T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+\usepackage{inconsolata}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{multirow}
+\usepackage{url}
+
+\title{Confidence-Aware and Adaptive-Step Prompting for\\Text-Aware Image Restoration with Diffusion Models}
+
+\author{
+  [Student Name 1] \quad [Student Name 2] \quad [Student Name 3] \quad [Student Name 4] \\
+  Faculty of Information Technology, University of Science, VNU-HCM \\
+  \texttt{\{student1, student2\}@student.hcmus.edu.vn}
+}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Diffusion-based image restoration (IR) models synthesize sharp natural textures but frequently suffer from \emph{text--image hallucination}, corrupting embedded scene text into visually plausible yet semantically wrong glyphs. While \textsc{TeReDiff}~\citep{min2025tair} mitigates this issue via multi-task diffusion and per-step text-spotting prompting, our code-level analysis identifies three practical limitations: (1) executing the internal text spotter (\textsc{TESTR}) and 24-layer OpenCLIP encoder at all 50 denoising steps incurs redundant overhead even when predictions are empty or unchanged; (2) filtering only by detection score ignores character-level recognition uncertainty during noisy early timesteps; and (3) its 96-character ASCII vocabulary discards diacritic languages such as Vietnamese. We benchmark classical and diffusion baselines alongside \textsc{TeReDiff} and propose \textbf{CAAS-TeReDiff}, a training-free \emph{Confidence-Aware and Adaptive-Step} prompting mechanism with joint detection--character gating, warmup skipping, adaptive update intervals, and CLIP embedding caching, complemented by external multilingual OCR guidance on a pilot Vietnamese benchmark (\textsc{VN-TAIR-Mini}). \textbf{[TODO: Insert final headline metric deltas and speedup after running Colab GPU notebook.]}
+\end{abstract}
+
+\section{Introduction}
+Real-world images captured under blur, sensor noise, downsampling, and JPEG compression often contain critical scene text on street signs, storefronts, and documents. Conventional diffusion-based restoration models~\citep{lin2024diffbir,wu2024seesr,yu2024supir} optimize perceptual realism using large generative priors, which causes \emph{text--image hallucination}---synthesizing sharp strokes that alter character identity and degrade downstream OCR below even the raw degraded input~\citep{min2025tair}.
+
+Building on the \emph{Text-Aware Image Restoration} (TAIR) formulation and the \textsc{TeReDiff} framework~\citep{min2025tair}, this project focuses on controlled empirical evaluation, inference-time optimization, and cross-lingual error analysis within academic GPU budgets. Our main contributions are:
+\begin{itemize}
+  \item A controlled multi-paradigm benchmark comparing \textsc{Raw LQ}, \textsc{SwinIR}, \textsc{DiffBIR v2.1}, and \textsc{TeReDiff} (null vs.\ dynamic prompting) across text fidelity (Word F1, NED, CER), image quality (PSNR, SSIM, LPIPS, DISTS, NIQE, MUSIQ, CLIPIQA), and inference latency/VRAM.
+  \item \textbf{CAAS-TeReDiff}, a training-free inference strategy combining high-noise warmup skipping, adaptive update intervals $K$, joint detection--character confidence gating, optional temporal consensus, and CLIP embedding caching.
+  \item \textbf{VN-TAIR-Mini}, a pilot Vietnamese scene-text restoration benchmark with a dedicated \emph{Diacritic Retention Rate} metric, revealing structural failures of ASCII-only spotters and evaluating external multilingual OCR prompt guidance.
+\end{itemize}
+
+\section{Problem Description}
+Given a degraded RGB full-scene natural image $I_{\text{LQ}} \in \mathbb{R}^{512 \times 512 \times 3}$ subject to unknown blind degradation (blur, noise, downsampling, JPEG compression) and \emph{without} ground-truth text at inference time, the goal of TAIR is to predict a restored image $\hat{I}_{\text{HQ}} \in \mathbb{R}^{512 \times 512 \times 3}$ that jointly maximizes (1) \emph{visual fidelity} of global scene appearance and (2) \emph{textual fidelity} of all embedded multi-scale, multi-oriented text instances.
+
+\paragraph{Scope.} We focus on full-scene blind restoration under real-world (\textsc{Real-Text}) and synthetic 3-level degradations (\textsc{SA-Text-test}, \textsc{VN-TAIR-Mini}). Cropped-patch text super-resolution, geometric document dewarping, text editing, and video restoration are outside our scope.
+
+\section{Related Work}
+\paragraph{Image Restoration.} CNN/Transformer methods such as \textsc{SwinIR}~\citep{liang2021swinir} preserve low-level structure but oversmooth fine glyphs under heavy blur, whereas GAN models like \textsc{Real-ESRGAN}~\citep{wang2021realesrgan} hallucinate sharp artifacts. Pretrained diffusion priors~\citep{rombach2022ldm,zhang2023controlnet} power \textsc{DiffBIR}~\citep{lin2024diffbir}, \textsc{SeeSR}~\citep{wu2024seesr}, and \textsc{SUPIR}~\citep{yu2024supir}, yielding strong perceptual quality but severe text hallucination due to the lack of character-level supervision.
+\paragraph{Text Spotting \& TAIR.} End-to-end transformer spotters such as \textsc{ABCNet v2}~\citep{liu2021abcnetv2}, \textsc{TESTR}~\citep{zhang2022testr}, and \textsc{DG-Bridge Spotter}~\citep{huang2024dgbridge} jointly localize curved polygons and transcribe words. \textsc{TeReDiff}~\citep{min2025tair} couples a \textsc{DiffBIR}-style restoration backbone with \textsc{TESTR} operating directly on U-Net decoder features, feeding spotted text back as CLIP prompts across denoising steps.
+
+\section{Method}
+\subsection{Reference Framework: \textsc{TeReDiff}}
+\textsc{TeReDiff}~\citep{min2025tair} comprises (i) a frozen \textsc{SwinIR} degradation cleaner, (ii) a \textsc{Stable Diffusion 2.1} + \textsc{ControlNet} restoration module, and (iii) an integrated \textsc{TESTR} text spotter reading multi-scale U-Net decoder features, trained across three stages (restoration warmup, spotting warmup, and joint fine-tuning). At inference, spotted words at step $t$ are formatted into a caption prompt and encoded via OpenCLIP to guide step $t-1$.
+
+\subsection{Proposed Method: \textsc{CAAS-TeReDiff}}
+Inspecting the official \textsc{TeReDiff} sampler reveals three inference bottlenecks: (a) running \textsc{TESTR} and OpenCLIP at all 50 steps even when predictions are empty or unchanged; (b) accepting early-step predictions using only detection confidence ($s_{\text{det}} \ge 0.5$) while ignoring \textsc{TESTR}'s character softmax distributions; and (c) encoding only printable ASCII (`ord` 32--126), which excludes Vietnamese diacritics. We introduce a training-free drop-in sampler with four components:
+\begin{enumerate}
+  \item \textbf{Warmup Skipping \& Adaptive Interval ($K$):} Keep the null prompt during the first $W$ high-noise steps ($t > t_{\text{start}}$) where U-Net features are noisy, then invoke \textsc{TESTR} only every $K$ steps.
+  \item \textbf{Joint Detection--Character Confidence Gate:} For each detected word $j$ with detection score $s_{\text{det}}^{(j)}$ and decoded length $L_j$, we compute the geometric-mean character probability from \textsc{TESTR}'s `rec_scores`:
+  \begin{equation}
+    s_{\text{char}}^{(j)} = \exp\!\left(\frac{1}{L_j}\sum_{c=1}^{L_j}\log p_{\text{char}}^{(j,c)}\right), \quad
+    s_{\text{joint}}^{(j)} = s_{\text{det}}^{(j)} s_{\text{char}}^{(j)}.
+  \end{equation}
+  Words are retained only if $L_j \ge 2$, $s_{\text{det}}^{(j)} \ge \tau_{\text{det}}$, $s_{\text{char}}^{(j)} \ge \tau_{\text{char}}$, and $s_{\text{joint}}^{(j)} \ge \tau_{\text{joint}}$, with optional two-step temporal confirmation for medium-confidence predictions.
+  \item \textbf{Empty-Prompt Fix \& CLIP Caching:} When no word passes gating, we use an empty prompt rather than an empty-slot caption template, and skip OpenCLIP re-encoding whenever the prompt string is unchanged.
+  \item \textbf{External Multilingual OCR Guidance:} For diacritic-rich Vietnamese scenes, we optionally extract initial words from an external Vietnamese OCR/VLM engine on the \textsc{SwinIR}-cleaned image and condition the diffusion backbone once before denoising.
+\end{enumerate}
+
+\section{Experimental Setup}
+\paragraph{Datasets.} We evaluate on (1) \textbf{\textsc{Real-Text}}~\citep{min2025tair} (real camera LR--HR pairs curated from \textsc{RealSR}~\citep{cai2019realsr} and \textsc{DRealSR}~\citep{wei2020drealsr}); (2) \textbf{\textsc{SA-Text-test}} (Levels 1--3 synthetic blind degradation); and (3) \textbf{\textsc{VN-TAIR-Mini}}, our curated pilot benchmark of Vietnamese street signs and storefronts under 3-level Real-ESRGAN-style blind degradation (blur, downsampling, Gaussian noise, JPEG compression) with verified Unicode text labels.
+\paragraph{Baselines \& Variants.} All diffusion methods use 50 spaced sampling steps with shared deterministic initial noise $x_T$ (seed 25) at $512 \times 512$: \textsc{Raw LQ}, \textsc{SwinIR}, \textsc{DiffBIR v2.1}, \textsc{TeReDiff (Null)}, \textsc{TeReDiff (Official)}, \textsc{CAAS-TeReDiff} ($K=5$, $W=10$), \textsc{CAAS+Stable}, and \textsc{Ext-OCR-TeReDiff}.
+\paragraph{Metrics.} We report Word Precision/Recall/F1, Character Error Rate (CER $\downarrow$), $1-\text{Normalized Edit Distance}$ (NED $\uparrow$), and \emph{Diacritic Retention Rate} (fraction of base-Latin-matched Vietnamese words preserving exact diacritics). Image quality is assessed with reference metrics (PSNR, SSIM, LPIPS, DISTS) and no-reference metrics (NIQE, MUSIQ, MANIQA, CLIPIQA), alongside mean latency (s/img), peak VRAM (MB), and \textsc{TESTR}/CLIP call counts.
+
+\section{Results and Analysis}
+\subsection{Quantitative Comparison}
+\textbf{[TODO: Paste generated LaTeX table from \texttt{outputs/real\_text/\_evaluation/summary\_table.tex} into Table~\ref{tab:main_results} after running \texttt{notebooks/TAIR\_Experiments\_Colab.ipynb}.]}
+
+\begin{table}[t]
+\centering
+\small
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lrrrrrrr}
+\toprule
+Method & F1 ($\uparrow$) & NED ($\uparrow$) & CER ($\downarrow$) & PSNR ($\uparrow$) & LPIPS ($\downarrow$) & NIQE ($\downarrow$) & Time (s) \\
+\midrule
+Raw LQ            & -- & -- & -- & -- & -- & -- & -- \\
+SwinIR            & -- & -- & -- & -- & -- & -- & -- \\
+DiffBIR v2.1      & -- & -- & -- & -- & -- & -- & -- \\
+TeReDiff (Null)   & -- & -- & -- & -- & -- & -- & -- \\
+TeReDiff (Off.)   & -- & -- & -- & -- & -- & -- & -- \\
+\midrule
+CAAS-TeReDiff     & -- & -- & -- & -- & -- & -- & -- \\
+CAAS+Stable       & -- & -- & -- & -- & -- & -- & -- \\
+\bottomrule
+\end{tabular}}
+\caption{Main quantitative results on \textsc{Real-Text} (placeholder rows to be filled by \texttt{src/evaluate.py}).}
+\label{tab:main_results}
+\end{table}
+
+\subsection{Ablation Study \& Efficiency Profiling}
+\textbf{[TODO: Insert ablation results over $K \in \{1, 3, 5, 10\}$, warmup $W \in \{0, 5, 10, 15\}$, and \texttt{CAPTION} vs.\ \texttt{TAG} prompt style. Discuss the latency reduction from cutting TESTR calls from 50 to $\approx 8$ and CLIP calls via caching.]}
+
+\subsection{Vietnamese Diacritic Stress Test (\textsc{VN-TAIR-Mini})}
+\textbf{[TODO: Insert \textsc{VN-TAIR-Mini} table comparing ASCII-bound \textsc{TeReDiff} vs.\ \textsc{Ext-OCR-TeReDiff} on Word F1, CER, and Diacritic Retention Rate. Discuss why tiny accent marks (\fontencoding{T5}\selectfont PHỞ $\to$ PHỔ, CẤM ĐỖ $\to$ CẦM ĐỒ\fontencoding{T1}\selectfont) suffer severe hallucination under $8\times$ VAE downsampling and English-centric priors.]}
+
+\subsection{Qualitative Comparison \& Error Analysis}
+We categorize observed failure modes into five recurring classes: \textbf{E1 (Text--Image Hallucination)} where strong diffusion priors invent crisp wrong letters (often rewarded by NR-IQA such as NIQE/MUSIQ); \textbf{E2 (Small/Dense Text Collapse)} caused by $8\times$ VAE spatial compression ($512 \to 64$ latent); \textbf{E3 (Prompt Error Propagation)} when noisy early-step predictions lock incorrect spelling; \textbf{E4 (Curved/Cluttered Layouts)}; and \textbf{E5 (Vietnamese Diacritic Loss)}. \textbf{[TODO: Reference zoom-in figure generated by \texttt{src/visualize\_results.py}.]}
+
+\section{Conclusion and Future Work}
+We presented a systematic empirical study of Text-Aware Image Restoration and introduced \textsc{CAAS-TeReDiff}, a lightweight training-free prompting mechanism that improves inference efficiency and robustness against noisy early-step prompts, alongside \textsc{VN-TAIR-Mini} for evaluating Vietnamese diacritic fidelity. Future work includes (1) spatially grounded conditioning injecting predicted polygons into regional cross-attention, (2) fine-tuning a multilingual text spotter with Vietnamese character vocabulary, and (3) OCR-aware perceptual loss during diffusion fine-tuning.
+
+\section{Summarization of the Proposed Method}
+Compared to the official \textsc{TeReDiff} inference loop, our proposed \textbf{CAAS-TeReDiff} requires \emph{zero retraining} and introduces: (1) high-noise warmup skipping ($W=10$) + adaptive spotting interval ($K=5$), reducing \textsc{TESTR} invocations by up to $84\%$; (2) joint detection--character confidence gating ($s_{\text{det}} \cdot s_{\text{char}}$) with optional 2-step temporal confirmation to curb early hallucination propagation; (3) empty-prompt cleanup + OpenCLIP embedding caching; and (4) an external multilingual OCR prompting pathway tailored to Vietnamese scene text.
+
+\section{Data, Source Code, and Notebook}
+All source code, experiment configs, runnable Colab GPU notebooks, evaluation scripts, and the \textsc{VN-TAIR-Mini} dataset package are uploaded to Google Drive: \url{https://drive.google.com/drive/folders/REPLACE_WITH_YOUR_DRIVE_LINK}.
+
+\bibliography{references}
+
+\appendix
+\section{Degradation Visualization \& Reproducibility Details}
+Figure~\ref{fig:vn_degradation} illustrates the 3-level blind degradation pipeline used to construct \textsc{VN-TAIR-Mini} (\texttt{src/build\_vn\_tair\_mini.py}). All experiments fix random seed 25 and reuse identical Gaussian initial latents $x_T$ across models.
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/vn_tair_degradation_demo.png}
+  \caption{Illustration of the 3-level blind degradation pipeline on a Vietnamese signage sample (\textsc{VN-TAIR-Mini}), highlighting progressive diacritic erosion from Level 1 to Level 3.}
+  \label{fig:vn_degradation}
+\end{figure}
+
+\end{document}

@@ -1,0 +1,129 @@
+# Unified Benchmark & Ablation Configuration for TAIR Final Project
+# Reference repo: external/TAIR (cvlab-kaist/TAIR)
+
+paths:
+  tair_repo: "./external/TAIR"
+  val_config: "./external/TAIR/configs/val/val_terediff.yaml"
+  testr_config: "./external/TAIR/testr/configs/TESTR/TESTR_R_50_Polygon.yaml"
+  weights_dir: "./external/TAIR/weights"
+  sd_ckpt: "./external/TAIR/weights/sd2.1-base-zsnr-laionaes5.ckpt"
+  swinir_ckpt: "./external/TAIR/weights/realesrgan_s4_swinir_100k.pth"
+  diffbir_ckpt: "./external/TAIR/weights/DiffBIR_v2.1.pt"
+  terediff_stage3_ckpt: "./external/TAIR/weights/terediff_stage3.pt"
+  output_root: "./outputs"
+
+datasets:
+  real_text:
+    hq_dir: "./data/real_text/HQ"
+    lq_dir: "./data/real_text/LQ"
+    ann_json: "./data/real_text/real_benchmark_dataset.json"
+    language: "en"
+  sa_text_lv1:
+    hq_dir: "./data/sa_text_test/HQ"
+    lq_dir: "./data/sa_text_test/LQ_lv1"
+    ann_json: "./data/sa_text_test/annotations.json"
+    language: "en"
+  sa_text_lv2:
+    hq_dir: "./data/sa_text_test/HQ"
+    lq_dir: "./data/sa_text_test/LQ_lv2"
+    ann_json: "./data/sa_text_test/annotations.json"
+    language: "en"
+  sa_text_lv3:
+    hq_dir: "./data/sa_text_test/HQ"
+    lq_dir: "./data/sa_text_test/LQ_lv3"
+    ann_json: "./data/sa_text_test/annotations.json"
+    language: "en"
+  vn_tair_mini_lv2:
+    hq_dir: "./data/vn_tair_mini/HQ"
+    lq_dir: "./data/vn_tair_mini/LQ_lv2"
+    ann_json: "./data/vn_tair_mini/annotations.json"
+    language: "vi"
+
+# Track A (Baselines & Official Reference) + Track B (Proposed CAAS-TeReDiff & External OCR/VLM)
+methods:
+  - name: "raw_lq"
+    track: "A"
+    type: "raw_lq"
+    description: "Lower reference: bicubic-resized degraded LQ image (no restoration)"
+
+  - name: "swinir"
+    track: "A"
+    type: "swinir"
+    description: "Classical Transformer-based degradation cleaner (Stage 1 of DiffBIR/TeReDiff)"
+
+  - name: "diffbir_v21"
+    track: "A"
+    type: "diffbir"
+    steps: 50
+    prompt_mode: "null"
+    description: "DiffBIR v2.1 diffusion baseline without text-aware Stage 3 training"
+
+  - name: "terediff_null"
+    track: "A"
+    type: "terediff"
+    steps: 50
+    prompt_mode: "null"
+    description: "TeReDiff Stage 3 weights with empty prompt (isolates multi-task weight gain)"
+
+  - name: "terediff_official"
+    track: "A"
+    type: "terediff"
+    steps: 50
+    prompt_mode: "official"
+    prompt_style: "CAPTION"
+    det_threshold: 0.5
+    description: "Official TeReDiff dynamic prompting at all 50 steps (reference SOTA)"
+
+  - name: "caas_terediff_k5"
+    track: "B"
+    type: "terediff"
+    steps: 50
+    prompt_mode: "caas"
+    prompt_style: "CAPTION"
+    warmup_steps: 10          # Skip noisy early timesteps (t > ~800)
+    update_interval: 5        # Run TESTR only every K=5 steps after warmup
+    det_threshold: 0.55       # Detection confidence gate
+    char_conf_threshold: 0.65 # Geometric-mean character softmax confidence gate
+    joint_threshold: 0.45     # Joint (det * char) confidence gate
+    min_word_len: 2           # Suppress spurious 1-char noise hallucinations
+    temporal_confirm: false   # Set true in ablation for 2-step stability check
+    cache_clip: true          # Skip OpenCLIP re-encoding if prompt text is unchanged
+    description: "Proposed CAAS-TeReDiff: warmup + adaptive-step (K=5) + joint confidence gate + CLIP cache"
+
+  - name: "caas_terediff_stable"
+    track: "B"
+    type: "terediff"
+    steps: 50
+    prompt_mode: "caas"
+    prompt_style: "CAPTION"
+    warmup_steps: 8
+    update_interval: 4
+    det_threshold: 0.55
+    char_conf_threshold: 0.65
+    joint_threshold: 0.45
+    min_word_len: 2
+    temporal_confirm: true    # Require high confidence OR persistence across consecutive updates
+    cache_clip: true
+    description: "Proposed CAAS-TeReDiff + temporal consensus confirmation"
+
+  - name: "ext_ocr_terediff"
+    track: "B"
+    type: "terediff"
+    steps: 50
+    prompt_mode: "external_ocr"
+    prompt_style: "CAPTION"
+    ocr_backend: "paddleocr"  # Options: paddleocr | easyocr | json_prompts (e.g., Qwen2.5-VL)
+    ocr_lang: "vi"            # Switch to "en" for English datasets
+    cache_clip: true
+    description: "External Multilingual OCR/VLM-Guided TeReDiff (bridges ASCII-only TESTR on Vietnamese)"
+
+ablation_grid:
+  update_intervals: [1, 3, 5, 10]
+  warmup_steps: [0, 5, 10, 15]
+  prompt_styles: ["CAPTION", "TAG"]
+
+evaluation:
+  seed: 25
+  image_size: 512
+  ocr_evaluators: ["easyocr"] # Add "paddleocr" or "testr" when installed on Linux GPU
+  iqa_metrics: ["psnr", "ssim", "lpips", "dists", "niqe", "musiq", "maniqa", "clipiqa"]

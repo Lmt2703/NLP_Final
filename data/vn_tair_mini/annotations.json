@@ -1,0 +1,50 @@
+{
+  "vn_smoke_001": {
+    "texts": [
+      "PHỞ BÒ HÀ NỘI",
+      "ĐẶC BIỆT GIA TRUYỀN"
+    ],
+    "category": "storefront",
+    "synthetic_smoke": true
+  },
+  "vn_smoke_002": {
+    "texts": [
+      "CẤM ĐỖ XE",
+      "NGÀY CHẴN"
+    ],
+    "category": "traffic_sign",
+    "synthetic_smoke": true
+  },
+  "vn_smoke_003": {
+    "texts": [
+      "NHÀ THUỐC",
+      "ĐỨC THỊNH"
+    ],
+    "category": "pharmacy",
+    "synthetic_smoke": true
+  },
+  "vn_smoke_004": {
+    "texts": [
+      "CƠM TẤM",
+      "SƯỜN BÌ CHẢ"
+    ],
+    "category": "storefront",
+    "synthetic_smoke": true
+  },
+  "vn_smoke_005": {
+    "texts": [
+      "ĐƯỜNG NGUYỄN",
+      "VĂN CỪ - Q.5"
+    ],
+    "category": "street_sign",
+    "synthetic_smoke": true
+  },
+  "vn_smoke_006": {
+    "texts": [
+      "TRƯỜNG ĐẠI HỌC",
+      "KHOA HỌC TỰ NHIÊN"
+    ],
+    "category": "institution",
+    "synthetic_smoke": true
+  }
+}

@@ -1,0 +1,52 @@
+# Python & Jupyter
+__pycache__/
+*.py[cod]
+*$py.class
+.ipynb_checkpoints/
+.venv/
+venv/
+env/
+
+# Upstream cloned repos (re-cloned automatically in Colab)
+external/
+report/acl-style-files/
+
+# Model checkpoints & archives (stored on Google Drive, never on GitHub)
+weights/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.bin
+*.zip
+*.tar
+*.tar.gz
+
+# Experiment outputs & large datasets
+outputs/
+data/real_text/
+data/sa_text_test/
+data/sa_text/
+data/vn_tair_mini/_smoke_eval/
+data/vn_tair_mini/raw_hq/
+
+# Course PDFs / large reference papers (keep local only)
+Text-Aware Image Restoration with Diffusion Models.pdf
+ThongBaoDoAn.pdf
+LM-code_requirements.pdf
+
+# LaTeX build artifacts
+report/*.aux
+report/*.bbl
+report/*.blg
+report/*.log
+report/*.out
+report/*.fls
+report/*.fdb_latexmk
+report/*.synctex.gz
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
