@@ -101,6 +101,16 @@ def _install_pure_pytorch_testr_fallback() -> None:
     shim.ms_deform_attn_forward = _ms_deform_attn_forward
     sys.modules["testr.adet._C"] = shim
     sys.modules["adet._C"] = shim
+    try:
+        import testr.adet as _ta
+        setattr(_ta, "_C", shim)
+    except Exception:
+        pass
+    try:
+        import adet as _a
+        setattr(_a, "_C", shim)
+    except Exception:
+        pass
     print("[TESTR] Using pure-PyTorch GPU MSDeformAttn fallback (no C++ compilation needed).")
 
 
@@ -161,7 +171,7 @@ def load_tair_models(
             sys.path.insert(0, str(p))
 
     from terediff.model import ControlLDM, Diffusion, SwinIR
-    from terediff.sampler import SpacedSampler
+    from terediff.sampler.spaced_sampler import SpacedSampler
     from terediff.utils.common import instantiate_from_config
 
     val_cfg = OmegaConf.load(paths_cfg["val_config"])
