@@ -112,7 +112,7 @@ methods:
     steps: 50
     prompt_mode: "external_ocr"
     prompt_style: "CAPTION"
-    ocr_backend: "paddleocr"  # Options: paddleocr | easyocr | json_prompts (e.g., Qwen2.5-VL)
+    ocr_backend: "easyocr"    # Options: easyocr | paddleocr | json_prompts (e.g., Qwen2.5-VL)
     ocr_lang: "vi"            # Switch to "en" for English datasets
     cache_clip: true
     description: "External Multilingual OCR/VLM-Guided TeReDiff (bridges ASCII-only TESTR on Vietnamese)"

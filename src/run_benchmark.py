@@ -20,11 +20,13 @@ import json
 import os
 import sys
 import time
+import types
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import torch
+import torch.nn.functional as F
 import torchvision.transforms as T
 import torchvision.transforms.functional as TF
 from omegaconf import OmegaConf
@@ -34,6 +36,72 @@ from tqdm import tqdm
 from src.caas_sampler import CAASConfig, caas_sample
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
+
+
+def _safe_torch_load(path: str) -> Any:
+    """Load legacy .ckpt/.pt checkpoints safely on both PyTorch <2.6 and >=2.6."""
+    try:
+        return torch.load(path, map_location="cpu", weights_only=False)
+    except TypeError:
+        return torch.load(path, map_location="cpu")
+
+
+def _install_pure_pytorch_testr_fallback() -> None:
+    """
+    If compiled CUDA extension `testr.adet._C` is unavailable (e.g. Kaggle Python 3.13 / CUDA 13),
+    register a mathematically identical pure-PyTorch GPU fallback using `F.grid_sample`.
+    """
+    try:
+        import testr.adet._C  # noqa: F401
+        return
+    except Exception:
+        pass
+
+    def _ms_deform_attn_forward(
+        value,
+        value_spatial_shapes,
+        value_level_start_index,
+        sampling_locations,
+        attention_weights,
+        im2col_step,
+    ):
+        N_, S_, M_, D_ = value.shape
+        _, Lq_, M_, L_, P_, _ = sampling_locations.shape
+        split_sizes = [int(H_ * W_) for H_, W_ in value_spatial_shapes.tolist()]
+        value_list = value.split(split_sizes, dim=1)
+        sampling_grids = 2.0 * sampling_locations - 1.0
+        sampling_value_list = []
+        for lid_, (H_, W_) in enumerate(value_spatial_shapes.tolist()):
+            value_l_ = (
+                value_list[lid_]
+                .flatten(2)
+                .transpose(1, 2)
+                .reshape(N_ * M_, D_, int(H_), int(W_))
+            )
+            sampling_grid_l_ = (
+                sampling_grids[:, :, :, lid_].transpose(1, 2).flatten(0, 1)
+            )
+            sampling_value_l_ = F.grid_sample(
+                value_l_,
+                sampling_grid_l_,
+                mode="bilinear",
+                padding_mode="zeros",
+                align_corners=False,
+            )
+            sampling_value_list.append(sampling_value_l_)
+        attn = attention_weights.transpose(1, 2).reshape(N_ * M_, 1, Lq_, L_ * P_)
+        output = (
+            (torch.stack(sampling_value_list, dim=-2).flatten(-2) * attn)
+            .sum(-1)
+            .view(N_, M_ * D_, Lq_)
+        )
+        return output.transpose(1, 2).contiguous()
+
+    shim = types.ModuleType("testr.adet._C")
+    shim.ms_deform_attn_forward = _ms_deform_attn_forward
+    sys.modules["testr.adet._C"] = shim
+    sys.modules["adet._C"] = shim
+    print("[TESTR] Using pure-PyTorch GPU MSDeformAttn fallback (no C++ compilation needed).")
 
 
 def list_images(folder: str) -> List[Path]:
@@ -88,11 +156,9 @@ def load_tair_models(
 ) -> Dict[str, Any]:
     """Load SwinIR, ControlLDM (DiffBIR v2.1 or TeReDiff Stage 3), Diffusion, and TESTR."""
     tair_repo = Path(paths_cfg["tair_repo"]).resolve()
-    if str(tair_repo) not in sys.path:
-        sys.path.insert(0, str(tair_repo))
-    testr_dir = tair_repo / "testr"
-    if str(testr_dir) not in sys.path:
-        sys.path.insert(0, str(testr_dir))
+    for p in (tair_repo, tair_repo / "detectron2", tair_repo / "testr"):
+        if str(p) not in sys.path:
+            sys.path.insert(0, str(p))
 
     from terediff.model import ControlLDM, Diffusion, SwinIR
     from terediff.sampler import SpacedSampler
@@ -108,7 +174,7 @@ def load_tair_models(
 
     # 1. Load SwinIR cleaner (used by swinir, diffbir, and terediff)
     swinir: SwinIR = instantiate_from_config(val_cfg.model.swinir)
-    sd_swin = torch.load(paths_cfg["swinir_ckpt"], map_location="cpu")
+    sd_swin = _safe_torch_load(paths_cfg["swinir_ckpt"])
     if "state_dict" in sd_swin:
         sd_swin = sd_swin["state_dict"]
     sd_swin = {
@@ -124,9 +190,9 @@ def load_tair_models(
 
     # 2. Load ControlLDM + SD 2.1 + DiffBIR v2.1 ControlNet
     cldm: ControlLDM = instantiate_from_config(val_cfg.model.cldm)
-    sd_base = torch.load(paths_cfg["sd_ckpt"], map_location="cpu")["state_dict"]
+    sd_base = _safe_torch_load(paths_cfg["sd_ckpt"])["state_dict"]
     cldm.load_pretrained_sd(sd_base)
-    cldm.load_controlnet_from_ckpt(torch.load(paths_cfg["diffbir_ckpt"], map_location="cpu"))
+    cldm.load_controlnet_from_ckpt(_safe_torch_load(paths_cfg["diffbir_ckpt"]))
 
     # 3. Load Diffusion + SpacedSampler
     diffusion: Diffusion = instantiate_from_config(val_cfg.model.diffusion).to(device)
@@ -136,13 +202,14 @@ def load_tair_models(
 
     # 4. If TeReDiff, load Stage 3 weights (and TESTR if dynamic prompting is used)
     if method_type == "terediff":
-        stage3_ckpt = torch.load(paths_cfg["terediff_stage3_ckpt"], map_location="cpu")
+        stage3_ckpt = _safe_torch_load(paths_cfg["terediff_stage3_ckpt"])
         if "cldm" in stage3_ckpt:
             missing, unexpected = cldm.load_state_dict(stage3_ckpt["cldm"], strict=False)
             print(f"[TeReDiff] Loaded cldm | missing={len(missing)}, unexpected={len(unexpected)}")
 
         prompt_mode = method_cfg.get("prompt_mode", "official").lower()
         if prompt_mode in ("official", "caas"):
+            _install_pure_pytorch_testr_fallback()
             from testr.adet.config import get_cfg as get_testr_cfg
             from testr.adet.modeling.transformer_detector import TransformerDetector
             from terediff.dataset.utils import decode as testr_decode
