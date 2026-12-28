@@ -1,0 +1,18 @@
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{lrrrrrrr}
+\toprule
+Method & F1 ($\uparrow$) & NED ($\uparrow$) & CER ($\downarrow$) & PSNR ($\uparrow$) & SSIM ($\uparrow$) & LPIPS ($\downarrow$) & Time (s) \\
+\midrule
+caas\_terediff\_k5 & 8.57 & 20.18 & 84.48 & 20.780 & 0.661 & 0.195 & 29.740 \\
+diffbir\_v21 & 7.21 & 18.72 & 84.15 & 19.929 & 0.625 & 0.218 & 28.041 \\
+ext\_ocr\_terediff & 8.86 & 21.29 & 82.35 & 20.922 & 0.661 & 0.196 & 28.503 \\
+raw\_lq & 4.47 & 9.91 & 91.14 & 21.396 & 0.590 & 0.587 & 0.000 \\
+swinir & 8.91 & 16.44 & 85.17 & 23.434 & 0.721 & 0.327 & 0.139 \\
+terediff\_official & 9.02 & 21.43 & 82.99 & 20.859 & 0.663 & 0.194 & 38.839 \\
+\bottomrule
+\end{tabular}
+\caption{Quantitative evaluation.}
+\label{tab:main_results}
+\end{table}
